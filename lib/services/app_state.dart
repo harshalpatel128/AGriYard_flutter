@@ -220,50 +220,25 @@ class AppState extends ChangeNotifier {
 
       // 2. Sync Crops
       firestore.collection('crops').snapshots().listen((snap) {
-        if (snap.docs.isEmpty) {
-          // Seed initial crops into Firestore
-          for (var c in _crops) {
-            firestore.collection('crops').doc(c.id).set(c.toMap(), SetOptions(merge: true));
-          }
-        } else {
+        if (snap.docs.isNotEmpty) {
           final List<CropRate> remoteCrops = [];
           for (var doc in snap.docs) {
             final data = doc.data();
             remoteCrops.add(CropRate.fromMap(data, docId: doc.id));
           }
           if (remoteCrops.isNotEmpty) {
-            for (var remote in remoteCrops) {
-              final idx = _crops.indexWhere((c) =>
-                  c.id == remote.id ||
-                  (c.name.toLowerCase() == remote.name.toLowerCase() && c.yardId == remote.yardId));
-              if (idx != -1) {
-                _crops[idx] = remote;
-              } else {
-                _crops.add(remote);
-              }
-            }
+            _crops = remoteCrops;
             _saveCropsToPreferences();
             notifyListeners();
           }
         }
-      }, onError: (_) {});
+      }, onError: (e) {
+        debugPrint('Firestore crops snapshot error: $e');
+      });
 
       // 3. Sync Yards
       firestore.collection('yards').snapshots().listen((snap) {
-        if (snap.docs.isEmpty) {
-          for (var y in _yards) {
-            firestore.collection('yards').doc(y.id).set({
-              'id': y.id,
-              'name': y.name,
-              'city': y.city,
-              'address': y.address,
-              'contactNumber': y.contactNumber,
-              'totalShops': y.totalShops,
-              'establishedYear': y.establishedYear,
-              'imageAsset': y.imageAsset,
-            });
-          }
-        } else {
+        if (snap.docs.isNotEmpty) {
           final List<YardModel> remoteYards = [];
           for (var doc in snap.docs) {
             final data = doc.data();
@@ -280,24 +255,17 @@ class AppState extends ChangeNotifier {
           }
           if (remoteYards.isNotEmpty) {
             _yards = remoteYards;
+            _saveYardsToPreferences();
             notifyListeners();
           }
         }
-      }, onError: (_) {});
+      }, onError: (e) {
+        debugPrint('Firestore yards snapshot error: $e');
+      });
 
       // 4. Sync Shops
       firestore.collection('shops').snapshots().listen((snap) {
-        if (snap.docs.isEmpty) {
-          for (var s in _shops) {
-            firestore.collection('shops').doc(s.id).set({
-              'id': s.id,
-              'number': s.number,
-              'name': s.name,
-              'phoneNumber': s.phoneNumber,
-              'yardId': s.yardId,
-            });
-          }
-        } else {
+        if (snap.docs.isNotEmpty) {
           final List<ShopModel> remoteShops = [];
           for (var doc in snap.docs) {
             final data = doc.data();
@@ -311,10 +279,13 @@ class AppState extends ChangeNotifier {
           }
           if (remoteShops.isNotEmpty) {
             _shops = remoteShops;
+            _saveShopsToPreferences();
             notifyListeners();
           }
         }
-      }, onError: (_) {});
+      }, onError: (e) {
+        debugPrint('Firestore shops snapshot error: $e');
+      });
 
       // 5. Sync Alerts
       firestore.collection('alerts').orderBy('createdAt', descending: true).snapshots().listen((snap) {

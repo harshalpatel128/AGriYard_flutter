@@ -44,8 +44,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       orElse: () => yardCrops.first,
     );
     final soya = yardCrops.firstWhere(
-      (c) => c.name.toLowerCase().contains('soya') || c.name.toLowerCase().contains('cotton'),
-      orElse: () => yardCrops.length > 1 ? yardCrops[1] : yardCrops.first,
+      (c) => c.name.toLowerCase().contains('soya'),
+      orElse: () => yardCrops.firstWhere(
+        (c) => c.name.toLowerCase().contains('cotton'),
+        orElse: () => yardCrops.length > 1 ? yardCrops[1] : yardCrops.first,
+      ),
     );
 
     _wheatCrop = wheat;
@@ -76,8 +79,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   void _saveQuickUpdate() {
-    final wId = _wheatCrop?.id ?? 'wheat';
-    final sId = _soyaCrop?.id ?? 'soyabean';
+    final wId = _wheatCrop?.id ?? '${_selectedYardId}_wheat';
+    final sId = _soyaCrop?.id ?? '${_selectedYardId}_soyabean';
 
     AppState().updateCropPrice(
       cropId: wId,

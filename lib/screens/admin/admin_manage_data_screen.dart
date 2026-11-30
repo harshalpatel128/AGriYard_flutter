@@ -349,7 +349,12 @@ class _AdminManageDataScreenState extends State<AdminManageDataScreen> with Sing
                   } else {
                     final diff = avgP - existing.avgPrice;
                     final pct = existing.avgPrice > 0 ? (diff.abs() / existing.avgPrice) * 100 : 0.0;
+                    final newId = '${selectedYardId}_${nameController.text.trim().toLowerCase().replaceAll(' ', '_')}';
+                    if (existing.id != newId) {
+                      await AppState().deleteCrop(existing.id);
+                    }
                     final updated = existing.copyWith(
+                      id: newId,
                       yardId: selectedYardId,
                       name: nameController.text.trim(),
                       gujaratiName: '',
