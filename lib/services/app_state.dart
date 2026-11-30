@@ -83,12 +83,43 @@ class AppState extends ChangeNotifier {
   List<UserModel> get users => List.unmodifiable(_users);
   List<String> get alerts => List.unmodifiable(_alerts);
 
-  void setUsers(List<UserModel> users) {
-    _users = users;
-    _saveUsersToPreferences();
-    for (var u in users) {
-      ensureUserInFirestore(u);
+  static List<UserModel> deduplicateUserList(Iterable<UserModel> input) {
+    final List<UserModel> result = [];
+    for (var u in input) {
+      final emailKey = u.email.trim().toLowerCase();
+      final idKey = u.id.trim();
+
+      final existingIndex = result.indexWhere((existing) {
+        if (emailKey.isNotEmpty && existing.email.trim().toLowerCase() == emailKey) {
+          return true;
+        }
+        if (idKey.isNotEmpty && existing.id.trim() == idKey) {
+          return true;
+        }
+        return false;
+      });
+
+      if (existingIndex != -1) {
+        final cur = result[existingIndex];
+        result[existingIndex] = UserModel(
+          id: (cur.id.isNotEmpty && !cur.id.startsWith('user_')) ? cur.id : (idKey.isNotEmpty ? idKey : cur.id),
+          name: (cur.name.isNotEmpty && cur.name != 'User') ? cur.name : u.name,
+          phoneNumber: cur.phoneNumber.isNotEmpty ? cur.phoneNumber : u.phoneNumber,
+          email: cur.email.isNotEmpty ? cur.email : u.email,
+          role: cur.role == 'admin' || u.role == 'admin' ? 'admin' : cur.role,
+          isActive: u.isActive,
+          isBlocked: u.isBlocked,
+        );
+      } else {
+        result.add(u);
+      }
     }
+    return result;
+  }
+
+  void setUsers(List<UserModel> users) {
+    _users = deduplicateUserList(users);
+    _saveUsersToPreferences();
     notifyListeners();
   }
 
@@ -307,16 +338,7 @@ class AppState extends ChangeNotifier {
           remoteUsers.add(UserModel.fromMap(data, docId: doc.id));
         }
         if (remoteUsers.isNotEmpty) {
-          final Map<String, UserModel> map = {};
-          for (var u in _users) {
-            if (u.email.isNotEmpty) map['email_${u.email.toLowerCase()}'] = u;
-            if (u.id.isNotEmpty) map['id_${u.id}'] = u;
-          }
-          for (var u in remoteUsers) {
-            if (u.email.isNotEmpty) map['email_${u.email.toLowerCase()}'] = u;
-            if (u.id.isNotEmpty) map['id_${u.id}'] = u;
-          }
-          _users = map.values.toList();
+          _users = deduplicateUserList([..._users, ...remoteUsers]);
           _saveUsersToPreferences();
           notifyListeners();
         }
@@ -365,6 +387,41 @@ class AppState extends ChangeNotifier {
           }
         } catch (_) {}
       }
+      final savedYardsJson = prefs.getString('saved_yards');
+      if (savedYardsJson != null && savedYardsJson.isNotEmpty) {
+        try {
+          final List decoded = jsonDecode(savedYardsJson);
+          final loaded = decoded.map((m) => YardModel(
+            id: m['id'] ?? '',
+            name: m['name'] ?? '',
+            city: m['city'] ?? '',
+            address: m['address'] ?? '',
+            contactNumber: m['contactNumber'] ?? '',
+            totalShops: m['totalShops'] ?? '',
+            establishedYear: m['establishedYear'] ?? '2000',
+            imageAsset: m['imageAsset'] ?? 'assets/images/yard_rajkot.png',
+          )).toList();
+          if (loaded.isNotEmpty) {
+            _yards = loaded;
+          }
+        } catch (_) {}
+      }
+      final savedShopsJson = prefs.getString('saved_shops');
+      if (savedShopsJson != null && savedShopsJson.isNotEmpty) {
+        try {
+          final List decoded = jsonDecode(savedShopsJson);
+          final loaded = decoded.map((m) => ShopModel(
+            id: m['id'] ?? '',
+            number: (m['number'] as num?)?.toInt() ?? 1,
+            name: m['name'] ?? '',
+            phoneNumber: m['phoneNumber'] ?? '',
+            yardId: m['yardId'] ?? 'rajkot',
+          )).toList();
+          if (loaded.isNotEmpty) {
+            _shops = loaded;
+          }
+        } catch (_) {}
+      }
       final savedAdmins = prefs.getStringList('saved_admin_emails');
       if (savedAdmins != null) {
         for (var e in savedAdmins) {
@@ -401,13 +458,44 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Future<void> _saveYardsToPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = _yards.map((y) => {
+        'id': y.id,
+        'name': y.name,
+        'city': y.city,
+        'address': y.address,
+        'contactNumber': y.contactNumber,
+        'totalShops': y.totalShops,
+        'establishedYear': y.establishedYear,
+        'imageAsset': y.imageAsset,
+      }).toList();
+      await prefs.setString('saved_yards', jsonEncode(list));
+    } catch (_) {}
+  }
+
+  Future<void> _saveShopsToPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = _shops.map((s) => {
+        'id': s.id,
+        'number': s.number,
+        'name': s.name,
+        'phoneNumber': s.phoneNumber,
+        'yardId': s.yardId,
+      }).toList();
+      await prefs.setString('saved_shops', jsonEncode(list));
+    } catch (_) {}
+  }
+
   Future<void> ensureUserInFirestore(UserModel user) async {
     try {
       final cleanEmail = user.email.trim().toLowerCase();
-      final docId = user.id.isNotEmpty
+      if (cleanEmail.isEmpty) return;
+      final docId = user.id.isNotEmpty && !user.id.startsWith('user_')
           ? user.id
-          : (cleanEmail.isNotEmpty ? cleanEmail.replaceAll('.', '_') : 'user_${DateTime.now().millisecondsSinceEpoch}');
-      if (cleanEmail.isEmpty && docId.isEmpty) return;
+          : cleanEmail.replaceAll('.', '_');
       final data = {
         'uid': docId,
         'id': docId,
@@ -888,13 +976,19 @@ class AppState extends ChangeNotifier {
   }
 
   // ── Crop Operations ───────────────────────────────────────────────────────────
-  Future<void> addCrop(CropRate crop) async {
+  Future<bool> addCrop(CropRate crop) async {
     final historyList = crop.history.isNotEmpty
         ? crop.history
         : _generateDefaultHistory(crop.minPrice, crop.avgPrice, crop.maxPrice);
     final cropToSave = crop.copyWith(history: historyList, gujaratiName: '');
 
-    _crops.add(cropToSave);
+    final idx = _crops.indexWhere((c) => c.id == cropToSave.id);
+    if (idx != -1) {
+      _crops[idx] = cropToSave;
+    } else {
+      _crops.add(cropToSave);
+    }
+    _saveCropsToPreferences();
     notifyListeners();
     try {
       await FirebaseFirestore.instance.collection('crops').doc(cropToSave.id).set({
@@ -919,97 +1013,105 @@ class AppState extends ChangeNotifier {
           'avgPrice': h.avgPrice,
           'maxPrice': h.maxPrice,
         }).toList(),
-      });
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
       debugPrint('Crop ${cropToSave.name} successfully written to Firestore');
+      return true;
     } catch (e) {
       debugPrint('Error adding crop to Firestore: $e');
+      return false;
     }
   }
 
   Future<bool> updateCrop(CropRate updated) async {
     final idx = _crops.indexWhere((c) => c.id == updated.id);
-    if (idx != -1) {
-      final now = DateTime.now();
-      final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-      final today = _selectedDate;
+    final now = DateTime.now();
+    final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final today = _selectedDate;
 
-      final List<PriceHistoryRecord> newHistory = List.from(
-        updated.history.isNotEmpty
-            ? updated.history
-            : CropRate.generateDefaultHistory(updated.minPrice, updated.avgPrice, updated.maxPrice),
+    final List<PriceHistoryRecord> newHistory = List.from(
+      updated.history.isNotEmpty
+          ? updated.history
+          : CropRate.generateDefaultHistory(updated.minPrice, updated.avgPrice, updated.maxPrice),
+    );
+    final hIdx = newHistory.indexWhere((h) => h.date == today || h.date.startsWith(today.split(' ').first));
+    if (hIdx != -1) {
+      newHistory[hIdx] = PriceHistoryRecord(
+        date: newHistory[hIdx].date,
+        minPrice: updated.minPrice,
+        avgPrice: updated.avgPrice,
+        maxPrice: updated.maxPrice,
       );
-      final hIdx = newHistory.indexWhere((h) => h.date == today || h.date.startsWith(today.split(' ').first));
-      if (hIdx != -1) {
-        newHistory[hIdx] = PriceHistoryRecord(
-          date: newHistory[hIdx].date,
+    } else {
+      newHistory.insert(
+        0,
+        PriceHistoryRecord(
+          date: today,
           minPrice: updated.minPrice,
           avgPrice: updated.avgPrice,
           maxPrice: updated.maxPrice,
-        );
-      } else {
-        newHistory.insert(
-          0,
-          PriceHistoryRecord(
-            date: today,
-            minPrice: updated.minPrice,
-            avgPrice: updated.avgPrice,
-            maxPrice: updated.maxPrice,
-          ),
-        );
-        if (newHistory.length > 7) newHistory.removeLast();
-      }
-
-      final sanitized = updated.copyWith(
-        gujaratiName: '',
-        lastUpdated: '$_selectedDate, $timeStr',
-        history: newHistory,
+        ),
       );
-      _crops[idx] = sanitized;
-      _saveCropsToPreferences();
-      notifyListeners();
-
-      try {
-        await FirebaseFirestore.instance.collection('crops').doc(sanitized.id).set({
-          'id': sanitized.id,
-          'yardId': sanitized.yardId,
-          'name': sanitized.name,
-          'gujaratiName': '',
-          'imageAsset': sanitized.imageAsset,
-          'arrivalBags': sanitized.arrivalBags,
-          'totalQuantityKg': sanitized.totalQuantityKg,
-          'minPrice': sanitized.minPrice,
-          'avgPrice': sanitized.avgPrice,
-          'maxPrice': sanitized.maxPrice,
-          'changeAmount': sanitized.changeAmount,
-          'changePercentage': sanitized.changePercentage,
-          'isRise': sanitized.isRise,
-          'lastUpdated': sanitized.lastUpdated,
-          'priceUnit': sanitized.priceUnit,
-          'history': newHistory.map((h) => {
-            'date': h.date,
-            'minPrice': h.minPrice,
-            'avgPrice': h.avgPrice,
-            'maxPrice': h.maxPrice,
-          }).toList(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-        debugPrint('Crop ${sanitized.name} successfully updated and saved to Firestore');
-        return true;
-      } catch (e) {
-        debugPrint('Error updating crop in Firestore: $e');
-        return false;
-      }
+      if (newHistory.length > 7) newHistory.removeLast();
     }
-    return false;
+
+    final sanitized = updated.copyWith(
+      gujaratiName: '',
+      lastUpdated: '$_selectedDate, $timeStr',
+      history: newHistory,
+    );
+
+    if (idx != -1) {
+      _crops[idx] = sanitized;
+    } else {
+      _crops.add(sanitized);
+    }
+    _saveCropsToPreferences();
+    notifyListeners();
+
+    try {
+      await FirebaseFirestore.instance.collection('crops').doc(sanitized.id).set({
+        'id': sanitized.id,
+        'yardId': sanitized.yardId,
+        'name': sanitized.name,
+        'gujaratiName': '',
+        'imageAsset': sanitized.imageAsset,
+        'arrivalBags': sanitized.arrivalBags,
+        'totalQuantityKg': sanitized.totalQuantityKg,
+        'minPrice': sanitized.minPrice,
+        'avgPrice': sanitized.avgPrice,
+        'maxPrice': sanitized.maxPrice,
+        'changeAmount': sanitized.changeAmount,
+        'changePercentage': sanitized.changePercentage,
+        'isRise': sanitized.isRise,
+        'lastUpdated': sanitized.lastUpdated,
+        'priceUnit': sanitized.priceUnit,
+        'history': newHistory.map((h) => {
+          'date': h.date,
+          'minPrice': h.minPrice,
+          'avgPrice': h.avgPrice,
+          'maxPrice': h.maxPrice,
+        }).toList(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      debugPrint('Crop ${sanitized.name} successfully updated and saved to Firestore');
+      return true;
+    } catch (e) {
+      debugPrint('Error updating crop in Firestore: $e');
+      return false;
+    }
   }
 
-  Future<void> deleteCrop(String cropId) async {
+  Future<bool> deleteCrop(String cropId) async {
     _crops.removeWhere((c) => c.id == cropId);
     _saveCropsToPreferences();
     notifyListeners();
     try {
       await FirebaseFirestore.instance.collection('crops').doc(cropId).delete();
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<bool> updateCropPrice({
@@ -1028,104 +1130,125 @@ class AppState extends ChangeNotifier {
       idx = _crops.indexWhere((c) => c.id == cropId);
     }
     if (idx == -1) {
-      idx = _crops.indexWhere((c) => c.name.toLowerCase() == cropId.toLowerCase());
+      idx = _crops.indexWhere((c) => c.name.toLowerCase() == cropId.toLowerCase() && c.yardId == targetYard);
     }
+
+    CropRate current;
     if (idx != -1) {
-      final current = _crops[idx];
-      final newMin = minPrice ?? current.minPrice;
-      final newAvg = avgPrice ?? current.avgPrice;
-      final newMax = maxPrice ?? current.maxPrice;
-      final newArrival = arrival ?? current.arrivalBags;
-      final newQuantity = newArrival * 20;
-
-      final oldAvg = current.avgPrice;
-      final diff = newAvg - oldAvg;
-      final pct = oldAvg > 0 ? (diff.abs() / oldAvg) * 100 : 0.0;
-
-      final now = DateTime.now();
-      final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-      final today = _selectedDate;
-
-      final List<PriceHistoryRecord> newHistory = List.from(
-        current.history.isNotEmpty
-            ? current.history
-            : CropRate.generateDefaultHistory(current.minPrice, current.avgPrice, current.maxPrice),
+      current = _crops[idx];
+    } else {
+      final template = _crops.firstWhere(
+        (c) => c.name.toLowerCase() == cropId.toLowerCase() || c.id.toLowerCase().contains(cropId.toLowerCase()),
+        orElse: () => _crops.first,
       );
-      final hIdx = newHistory.indexWhere((h) => h.date == today || h.date.startsWith(today.split(' ').first));
-      if (hIdx != -1) {
-        newHistory[hIdx] = PriceHistoryRecord(
-          date: newHistory[hIdx].date,
-          minPrice: newMin,
-          avgPrice: newAvg,
-          maxPrice: newMax,
-        );
-      } else {
-        newHistory.insert(
-          0,
-          PriceHistoryRecord(
-            date: today,
-            minPrice: newMin,
-            avgPrice: newAvg,
-            maxPrice: newMax,
-          ),
-        );
-        if (newHistory.length > 7) newHistory.removeLast();
-      }
+      final newId = '${targetYard}_${cropId.toLowerCase().replaceAll(' ', '_')}';
+      current = template.copyWith(
+        id: newId,
+        yardId: targetYard,
+        name: template.name,
+      );
+      _crops.add(current);
+      idx = _crops.length - 1;
+    }
 
-      final updated = current.copyWith(
-        arrivalBags: newArrival,
-        totalQuantityKg: newQuantity,
+    final newMin = minPrice ?? current.minPrice;
+    final newAvg = avgPrice ?? current.avgPrice;
+    final newMax = maxPrice ?? current.maxPrice;
+    final newArrival = arrival ?? current.arrivalBags;
+    final newQuantity = newArrival * 20;
+
+    final oldAvg = current.avgPrice;
+    final diff = newAvg - oldAvg;
+    final pct = oldAvg > 0 ? (diff.abs() / oldAvg) * 100 : 0.0;
+
+    final now = DateTime.now();
+    final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final today = _selectedDate;
+
+    final List<PriceHistoryRecord> newHistory = List.from(
+      current.history.isNotEmpty
+          ? current.history
+          : CropRate.generateDefaultHistory(current.minPrice, current.avgPrice, current.maxPrice),
+    );
+    final hIdx = newHistory.indexWhere((h) => h.date == today || h.date.startsWith(today.split(' ').first));
+    if (hIdx != -1) {
+      newHistory[hIdx] = PriceHistoryRecord(
+        date: newHistory[hIdx].date,
         minPrice: newMin,
         avgPrice: newAvg,
         maxPrice: newMax,
-        changeAmount: diff,
-        changePercentage: double.parse(pct.toStringAsFixed(2)),
-        isRise: diff >= 0,
-        lastUpdated: '$_selectedDate, $timeStr',
-        history: newHistory,
       );
-      _crops[idx] = updated;
-      _saveCropsToPreferences();
-      notifyListeners();
-
-      try {
-        await FirebaseFirestore.instance.collection('crops').doc(current.id).set({
-          'id': current.id,
-          'yardId': current.yardId,
-          'name': current.name,
-          'gujaratiName': current.gujaratiName,
-          'imageAsset': current.imageAsset,
-          'arrivalBags': newArrival,
-          'totalQuantityKg': newQuantity,
-          'minPrice': newMin,
-          'avgPrice': newAvg,
-          'maxPrice': newMax,
-          'changeAmount': diff,
-          'changePercentage': double.parse(pct.toStringAsFixed(2)),
-          'isRise': diff >= 0,
-          'lastUpdated': updated.lastUpdated,
-          'priceUnit': current.priceUnit,
-          'history': newHistory.map((h) => {
-            'date': h.date,
-            'minPrice': h.minPrice,
-            'avgPrice': h.avgPrice,
-            'maxPrice': h.maxPrice,
-          }).toList(),
-          'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
-        debugPrint('Crop price for ${current.name} stored in Firestore successfully');
-        return true;
-      } catch (e) {
-        debugPrint('Error storing crop price in Firestore: $e');
-        return false;
-      }
+    } else {
+      newHistory.insert(
+        0,
+        PriceHistoryRecord(
+          date: today,
+          minPrice: newMin,
+          avgPrice: newAvg,
+          maxPrice: newMax,
+        ),
+      );
+      if (newHistory.length > 7) newHistory.removeLast();
     }
-    return false;
+
+    final updated = current.copyWith(
+      arrivalBags: newArrival,
+      totalQuantityKg: newQuantity,
+      minPrice: newMin,
+      avgPrice: newAvg,
+      maxPrice: newMax,
+      changeAmount: diff,
+      changePercentage: double.parse(pct.toStringAsFixed(2)),
+      isRise: diff >= 0,
+      lastUpdated: '$_selectedDate, $timeStr',
+      history: newHistory,
+    );
+    _crops[idx] = updated;
+    _saveCropsToPreferences();
+    notifyListeners();
+
+    try {
+      await FirebaseFirestore.instance.collection('crops').doc(updated.id).set({
+        'id': updated.id,
+        'yardId': updated.yardId,
+        'name': updated.name,
+        'gujaratiName': updated.gujaratiName,
+        'imageAsset': updated.imageAsset,
+        'arrivalBags': newArrival,
+        'totalQuantityKg': newQuantity,
+        'minPrice': newMin,
+        'avgPrice': newAvg,
+        'maxPrice': newMax,
+        'changeAmount': diff,
+        'changePercentage': double.parse(pct.toStringAsFixed(2)),
+        'isRise': diff >= 0,
+        'lastUpdated': updated.lastUpdated,
+        'priceUnit': current.priceUnit,
+        'history': newHistory.map((h) => {
+          'date': h.date,
+          'minPrice': h.minPrice,
+          'avgPrice': h.avgPrice,
+          'maxPrice': h.maxPrice,
+        }).toList(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      debugPrint('Crop price for ${updated.name} stored in Firestore successfully');
+      return true;
+    } catch (e) {
+      debugPrint('Error storing crop price in Firestore: $e');
+      return false;
+    }
   }
 
   // ── Yard Operations ───────────────────────────────────────────────────────────
-  Future<void> addYard(YardModel yard) async {
-    _yards.add(yard);
+  Future<bool> addYard(YardModel yard) async {
+    final idx = _yards.indexWhere((y) => y.id == yard.id);
+    if (idx != -1) {
+      _yards[idx] = yard;
+    } else {
+      _yards.add(yard);
+    }
+    _saveYardsToPreferences();
     notifyListeners();
     try {
       await FirebaseFirestore.instance.collection('yards').doc(yard.id).set({
@@ -1137,49 +1260,68 @@ class AppState extends ChangeNotifier {
         'totalShops': yard.totalShops,
         'establishedYear': yard.establishedYear,
         'imageAsset': yard.imageAsset,
-      });
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
       debugPrint('Yard ${yard.name} saved to Firebase Firestore');
+      return true;
     } catch (e) {
       debugPrint('Error saving yard to Firestore: $e');
+      return false;
     }
   }
 
-  Future<void> updateYard(YardModel updated) async {
+  Future<bool> updateYard(YardModel updated) async {
     final idx = _yards.indexWhere((y) => y.id == updated.id);
     if (idx != -1) {
       _yards[idx] = updated;
-      notifyListeners();
-      try {
-        await FirebaseFirestore.instance.collection('yards').doc(updated.id).update({
-          'name': updated.name,
-          'city': updated.city,
-          'address': updated.address,
-          'contactNumber': updated.contactNumber,
-          'totalShops': updated.totalShops,
-          'establishedYear': updated.establishedYear,
-          'imageAsset': updated.imageAsset,
-        });
-        debugPrint('Yard ${updated.name} updated in Firebase Firestore');
-      } catch (e) {
-        debugPrint('Error updating yard in Firestore: $e');
-      }
+    } else {
+      _yards.add(updated);
+    }
+    _saveYardsToPreferences();
+    notifyListeners();
+    try {
+      await FirebaseFirestore.instance.collection('yards').doc(updated.id).set({
+        'id': updated.id,
+        'name': updated.name,
+        'city': updated.city,
+        'address': updated.address,
+        'contactNumber': updated.contactNumber,
+        'totalShops': updated.totalShops,
+        'establishedYear': updated.establishedYear,
+        'imageAsset': updated.imageAsset,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      debugPrint('Yard ${updated.name} updated in Firebase Firestore');
+      return true;
+    } catch (e) {
+      debugPrint('Error updating yard in Firestore: $e');
+      return false;
     }
   }
 
-  Future<void> deleteYard(String yardId) async {
+  Future<bool> deleteYard(String yardId) async {
     _yards.removeWhere((y) => y.id == yardId);
+    _saveYardsToPreferences();
     notifyListeners();
     try {
       await FirebaseFirestore.instance.collection('yards').doc(yardId).delete();
       debugPrint('Yard $yardId deleted from Firebase Firestore');
+      return true;
     } catch (e) {
       debugPrint('Error deleting yard from Firestore: $e');
+      return false;
     }
   }
 
   // ── Shop Operations ───────────────────────────────────────────────────────────
-  Future<void> addShop(ShopModel shop) async {
-    _shops.add(shop);
+  Future<bool> addShop(ShopModel shop) async {
+    final idx = _shops.indexWhere((s) => s.id == shop.id);
+    if (idx != -1) {
+      _shops[idx] = shop;
+    } else {
+      _shops.add(shop);
+    }
+    _saveShopsToPreferences();
     notifyListeners();
     try {
       await FirebaseFirestore.instance.collection('shops').doc(shop.id).set({
@@ -1188,40 +1330,53 @@ class AppState extends ChangeNotifier {
         'name': shop.name,
         'phoneNumber': shop.phoneNumber,
         'yardId': shop.yardId,
-      });
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
       debugPrint('Shop ${shop.name} saved to Firebase Firestore');
+      return true;
     } catch (e) {
       debugPrint('Error saving shop to Firestore: $e');
+      return false;
     }
   }
 
-  Future<void> updateShop(ShopModel updated) async {
+  Future<bool> updateShop(ShopModel updated) async {
     final idx = _shops.indexWhere((s) => s.id == updated.id);
     if (idx != -1) {
       _shops[idx] = updated;
-      notifyListeners();
-      try {
-        await FirebaseFirestore.instance.collection('shops').doc(updated.id).update({
-          'number': updated.number,
-          'name': updated.name,
-          'phoneNumber': updated.phoneNumber,
-          'yardId': updated.yardId,
-        });
-        debugPrint('Shop ${updated.name} updated in Firebase Firestore');
-      } catch (e) {
-        debugPrint('Error updating shop in Firestore: $e');
-      }
+    } else {
+      _shops.add(updated);
+    }
+    _saveShopsToPreferences();
+    notifyListeners();
+    try {
+      await FirebaseFirestore.instance.collection('shops').doc(updated.id).set({
+        'id': updated.id,
+        'number': updated.number,
+        'name': updated.name,
+        'phoneNumber': updated.phoneNumber,
+        'yardId': updated.yardId,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      debugPrint('Shop ${updated.name} updated in Firebase Firestore');
+      return true;
+    } catch (e) {
+      debugPrint('Error updating shop in Firestore: $e');
+      return false;
     }
   }
 
-  Future<void> deleteShop(String shopId) async {
+  Future<bool> deleteShop(String shopId) async {
     _shops.removeWhere((s) => s.id == shopId);
+    _saveShopsToPreferences();
     notifyListeners();
     try {
       await FirebaseFirestore.instance.collection('shops').doc(shopId).delete();
       debugPrint('Shop $shopId deleted from Firebase Firestore');
+      return true;
     } catch (e) {
       debugPrint('Error deleting shop from Firestore: $e');
+      return false;
     }
   }
 
@@ -1242,8 +1397,8 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> addUser(UserModel user) async {
-    _users.add(user);
+  Future<bool> addUser(UserModel user) async {
+    _users = deduplicateUserList([..._users, user]);
     _saveUsersToPreferences();
     notifyListeners();
     try {
@@ -1251,7 +1406,8 @@ class AppState extends ChangeNotifier {
         'uid': user.id,
         'id': user.id,
         'name': user.name,
-        'email': user.email,
+        'displayName': user.name,
+        'email': user.email.trim().toLowerCase(),
         'phone': user.phoneNumber,
         'phoneNumber': user.phoneNumber,
         'role': user.role,
@@ -1260,12 +1416,14 @@ class AppState extends ChangeNotifier {
         'createdAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       debugPrint('User ${user.name} saved to Firebase Firestore');
+      return true;
     } catch (e) {
       debugPrint('Error saving user to Firestore: $e');
+      return false;
     }
   }
 
-  void toggleUserBlock(String userId) {
+  Future<bool> toggleUserBlock(String userId) async {
     final idx = _users.indexWhere((u) => u.id == userId);
     if (idx != -1) {
       _users[idx].isBlocked = !_users[idx].isBlocked;
@@ -1273,26 +1431,32 @@ class AppState extends ChangeNotifier {
       _saveUsersToPreferences();
       notifyListeners();
       try {
-        FirebaseFirestore.instance.collection('users').doc(userId).update({
+        await FirebaseFirestore.instance.collection('users').doc(userId).set({
           'isBlocked': _users[idx].isBlocked,
           'isActive': _users[idx].isActive,
-        });
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
         debugPrint('User $userId block state updated in Firestore');
+        return true;
       } catch (e) {
         debugPrint('Error updating user block state in Firestore: $e');
+        return false;
       }
     }
+    return false;
   }
 
-  Future<void> deleteUser(String userId) async {
+  Future<bool> deleteUser(String userId) async {
     _users.removeWhere((u) => u.id == userId);
     _saveUsersToPreferences();
     notifyListeners();
     try {
       await FirebaseFirestore.instance.collection('users').doc(userId).delete();
       debugPrint('User $userId deleted from Firebase Firestore');
+      return true;
     } catch (e) {
       debugPrint('Error deleting user from Firestore: $e');
+      return false;
     }
   }
 

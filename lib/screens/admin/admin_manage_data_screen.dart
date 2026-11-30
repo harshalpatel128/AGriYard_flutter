@@ -171,7 +171,17 @@ class _AdminManageDataScreenState extends State<AdminManageDataScreen> with Sing
                       establishedYear: '2000',
                       imageAsset: imgPath,
                     );
-                    AppState().addYard(newYard);
+                    final ok = await AppState().addYard(newYard);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(ok
+                              ? 'Yard "${newYard.name}" added to Firebase!'
+                              : 'Yard "${newYard.name}" added locally'),
+                          backgroundColor: AppColors.primaryGreen,
+                        ),
+                      );
+                    }
                   } else {
                     final updated = existing.copyWith(
                       name: nameController.text.trim(),
@@ -180,10 +190,22 @@ class _AdminManageDataScreenState extends State<AdminManageDataScreen> with Sing
                       contactNumber: phoneController.text.trim(),
                       imageAsset: imgPath,
                     );
-                    AppState().updateYard(updated);
+                    final ok = await AppState().updateYard(updated);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(ok
+                              ? 'Yard "${updated.name}" updated in Firebase!'
+                              : 'Yard "${updated.name}" updated locally'),
+                          backgroundColor: AppColors.primaryGreen,
+                        ),
+                      );
+                    }
                   }
                 }
-                Navigator.pop(ctx);
+                if (ctx.mounted) {
+                  Navigator.pop(ctx);
+                }
               },
               child: Text(existing == null ? 'Add' : 'Save', style: const TextStyle(color: Colors.white)),
             ),
@@ -435,7 +457,17 @@ class _AdminManageDataScreenState extends State<AdminManageDataScreen> with Sing
                       phoneNumber: phoneController.text.trim(),
                       yardId: selectedYardId,
                     );
-                    AppState().addShop(newShop);
+                    final ok = await AppState().addShop(newShop);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(ok
+                              ? 'Shop "${newShop.name}" added to Firebase!'
+                              : 'Shop "${newShop.name}" added locally'),
+                          backgroundColor: AppColors.primaryGreen,
+                        ),
+                      );
+                    }
                   } else {
                     final updated = existing.copyWith(
                       number: numVal,
@@ -443,10 +475,22 @@ class _AdminManageDataScreenState extends State<AdminManageDataScreen> with Sing
                       phoneNumber: phoneController.text.trim(),
                       yardId: selectedYardId,
                     );
-                    AppState().updateShop(updated);
+                    final ok = await AppState().updateShop(updated);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(ok
+                              ? 'Shop "${updated.name}" updated in Firebase!'
+                              : 'Shop "${updated.name}" updated locally'),
+                          backgroundColor: AppColors.primaryGreen,
+                        ),
+                      );
+                    }
                   }
                 }
-                Navigator.pop(ctx);
+                if (ctx.mounted) {
+                  Navigator.pop(ctx);
+                }
               },
               child: Text(existing == null ? 'Add' : 'Save', style: const TextStyle(color: Colors.white)),
             ),

@@ -24,7 +24,7 @@ class _AdminUsersAlertsScreenState extends State<AdminUsersAlertsScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _refreshUsersFromFirebase();
+      _refreshUsersFromFirebase(silent: true);
     });
   }
 
@@ -57,7 +57,7 @@ class _AdminUsersAlertsScreenState extends State<AdminUsersAlertsScreen> {
     );
   }
 
-  Future<void> _refreshUsersFromFirebase() async {
+  Future<void> _refreshUsersFromFirebase({bool silent = false}) async {
     setState(() => _isRefreshing = true);
     try {
       final List<UserModel> remoteUsers = [];
@@ -80,45 +80,24 @@ class _AdminUsersAlertsScreenState extends State<AdminUsersAlertsScreen> {
         }
       } catch (_) {}
 
-      // 3. Merge with local registered users so no users are lost
-      final Map<String, UserModel> map = {};
-      for (var u in AppState().users) {
-        if (u.email.isNotEmpty) map['email_${u.email.toLowerCase()}'] = u;
-        if (u.id.isNotEmpty) map['id_${u.id}'] = u;
-      }
-      for (var u in remoteUsers) {
-        if (u.email.isNotEmpty) map['email_${u.email.toLowerCase()}'] = u;
-        if (u.id.isNotEmpty) map['id_${u.id}'] = u;
-      }
-
-      // Ensure current logged-in user is included if real
-      final curr = AppState().currentUser;
-      if (curr.email.isNotEmpty && curr.name.isNotEmpty) {
-        if (!map.containsKey('email_${curr.email.toLowerCase()}')) {
-          map['email_${curr.email.toLowerCase()}'] = curr;
-          AppState().ensureUserInFirestore(curr);
-        }
-      }
-
-      final combined = map.values.toList();
+      // Deduplicate strictly to prevent duplicate entries
+      final combined = AppState.deduplicateUserList(remoteUsers);
       AppState().setUsers(combined);
 
-      if (mounted) {
+      if (mounted && !silent) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(remoteUsers.isNotEmpty
-                ? 'Synced ${remoteUsers.length} real users from Firebase!'
-                : 'Showing ${combined.length} registered users (auto-synced to Firebase)'),
+            content: Text('Synced ${combined.length} users from Firebase!'),
             backgroundColor: AppColors.primaryGreen,
             duration: const Duration(seconds: 2),
           ),
         );
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && !silent) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Sync note: ${e.toString()}'),
+            content: Text('Sync error: ${e.toString()}'),
             backgroundColor: AppColors.textMedium,
           ),
         );
