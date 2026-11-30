@@ -845,6 +845,20 @@ class AppState extends ChangeNotifier {
     }
 
     try {
+      final query = await FirebaseFirestore.instance
+          .collection('users')
+          .where('email', isEqualTo: clean)
+          .limit(1)
+          .get();
+      for (final doc in query.docs) {
+        await doc.reference.set({
+          'password': newPassword,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      }
+    } catch (_) {}
+
+    try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('user_password_$clean', newPassword);
     } catch (_) {}
