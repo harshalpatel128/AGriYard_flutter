@@ -157,7 +157,7 @@ class _AdminManageDataScreenState extends State<AdminManageDataScreen> with Sing
                 backgroundColor: AppColors.primaryGreen,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
-              onPressed: () {
+              onPressed: () async {
                 if (nameController.text.trim().isNotEmpty) {
                   final imgPath = imageController.text.trim();
                   if (existing == null) {
@@ -289,7 +289,7 @@ class _AdminManageDataScreenState extends State<AdminManageDataScreen> with Sing
                 backgroundColor: AppColors.primaryGreen,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
-              onPressed: () {
+              onPressed: () async {
                 if (nameController.text.trim().isNotEmpty) {
                   final minP = int.tryParse(minController.text) ?? 500;
                   final avgP = int.tryParse(avgController.text) ?? 600;
@@ -315,7 +315,15 @@ class _AdminManageDataScreenState extends State<AdminManageDataScreen> with Sing
                       priceUnit: '20 Kg',
                       history: [],
                     );
-                    AppState().addCrop(newCrop);
+                    await AppState().addCrop(newCrop);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Crop "${newCrop.name}" added to Firebase!'),
+                          backgroundColor: AppColors.primaryGreen,
+                        ),
+                      );
+                    }
                   } else {
                     final diff = avgP - existing.avgPrice;
                     final pct = existing.avgPrice > 0 ? (diff.abs() / existing.avgPrice) * 100 : 0.0;
@@ -332,10 +340,22 @@ class _AdminManageDataScreenState extends State<AdminManageDataScreen> with Sing
                       changePercentage: double.parse(pct.toStringAsFixed(2)),
                       isRise: diff >= 0,
                     );
-                    AppState().updateCrop(updated);
+                    final ok = await AppState().updateCrop(updated);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(ok
+                              ? 'Crop "${updated.name}" prices updated & stored in Firebase!'
+                              : 'Crop "${updated.name}" updated successfully!'),
+                          backgroundColor: AppColors.primaryGreen,
+                        ),
+                      );
+                    }
                   }
                 }
-                Navigator.pop(ctx);
+                if (ctx.mounted) {
+                  Navigator.pop(ctx);
+                }
               },
               child: Text(existing == null ? 'Add' : 'Save', style: const TextStyle(color: Colors.white)),
             ),
@@ -404,7 +424,7 @@ class _AdminManageDataScreenState extends State<AdminManageDataScreen> with Sing
                 backgroundColor: AppColors.primaryGreen,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
               ),
-              onPressed: () {
+              onPressed: () async {
                 if (nameController.text.trim().isNotEmpty) {
                   final numVal = int.tryParse(numberController.text) ?? 1;
                   if (existing == null) {

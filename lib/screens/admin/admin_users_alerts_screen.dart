@@ -21,6 +21,14 @@ class _AdminUsersAlertsScreenState extends State<AdminUsersAlertsScreen> {
   bool _isRefreshing = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshUsersFromFirebase();
+    });
+  }
+
+  @override
   void dispose() {
     _alertController.dispose();
     _searchController.dispose();
@@ -52,40 +60,55 @@ class _AdminUsersAlertsScreenState extends State<AdminUsersAlertsScreen> {
   Future<void> _refreshUsersFromFirebase() async {
     setState(() => _isRefreshing = true);
     try {
-      final snap = await FirebaseFirestore.instance.collection('users').get();
       final List<UserModel> remoteUsers = [];
-      for (var doc in snap.docs) {
-        final data = doc.data();
-        final String firstName = data['firstName']?.toString() ?? '';
-        final String lastName = data['lastName']?.toString() ?? '';
-        String displayName = data['name']?.toString() ?? '';
-        if (displayName.isEmpty && (firstName.isNotEmpty || lastName.isNotEmpty)) {
-          displayName = '$firstName $lastName'.trim();
-        }
-        if (displayName.isEmpty && data['email'] != null) {
-          displayName = data['email'].toString().split('@').first;
-        }
-        if (displayName.isEmpty) {
-          displayName = 'User';
-        }
 
-        remoteUsers.add(UserModel(
-          id: data['uid']?.toString() ?? doc.id,
-          name: displayName,
-          phoneNumber: (data['phone'] ?? data['phoneNumber'])?.toString() ?? '',
-          email: data['email']?.toString() ?? '',
-          role: data['role']?.toString() ?? 'farmer',
-          isActive: data['isActive'] as bool? ?? !(data['isBlocked'] as bool? ?? false),
-          isBlocked: data['isBlocked'] as bool? ?? false,
-        ));
+      // 1. Fetch from 'users' collection
+      try {
+        final snap = await FirebaseFirestore.instance.collection('users').get();
+        for (var doc in snap.docs) {
+          remoteUsers.add(UserModel.fromMap(doc.data(), docId: doc.id));
+        }
+      } catch (e) {
+        debugPrint('Fetch users error: $e');
       }
 
-      AppState().setUsers(remoteUsers);
+      // 2. Fetch from 'Users' collection (case sensitivity fallback)
+      try {
+        final snapUpper = await FirebaseFirestore.instance.collection('Users').get();
+        for (var doc in snapUpper.docs) {
+          remoteUsers.add(UserModel.fromMap(doc.data(), docId: doc.id));
+        }
+      } catch (_) {}
+
+      // 3. Merge with local registered users so no users are lost
+      final Map<String, UserModel> map = {};
+      for (var u in AppState().users) {
+        if (u.email.isNotEmpty) map['email_${u.email.toLowerCase()}'] = u;
+        if (u.id.isNotEmpty) map['id_${u.id}'] = u;
+      }
+      for (var u in remoteUsers) {
+        if (u.email.isNotEmpty) map['email_${u.email.toLowerCase()}'] = u;
+        if (u.id.isNotEmpty) map['id_${u.id}'] = u;
+      }
+
+      // Ensure current logged-in user is included if real
+      final curr = AppState().currentUser;
+      if (curr.email.isNotEmpty && curr.name.isNotEmpty) {
+        if (!map.containsKey('email_${curr.email.toLowerCase()}')) {
+          map['email_${curr.email.toLowerCase()}'] = curr;
+          AppState().ensureUserInFirestore(curr);
+        }
+      }
+
+      final combined = map.values.toList();
+      AppState().setUsers(combined);
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Synced ${remoteUsers.length} real users from Firebase!'),
+            content: Text(remoteUsers.isNotEmpty
+                ? 'Synced ${remoteUsers.length} real users from Firebase!'
+                : 'Showing ${combined.length} registered users (auto-synced to Firebase)'),
             backgroundColor: AppColors.primaryGreen,
             duration: const Duration(seconds: 2),
           ),

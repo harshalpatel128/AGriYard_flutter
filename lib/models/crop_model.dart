@@ -104,4 +104,70 @@ class CropRate {
       history: history ?? this.history,
     );
   }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'yardId': yardId,
+      'name': name,
+      'gujaratiName': gujaratiName,
+      'imageAsset': imageAsset,
+      'arrivalBags': arrivalBags,
+      'totalQuantityKg': totalQuantityKg,
+      'minPrice': minPrice,
+      'avgPrice': avgPrice,
+      'maxPrice': maxPrice,
+      'changeAmount': changeAmount,
+      'changePercentage': changePercentage,
+      'isRise': isRise,
+      'lastUpdated': lastUpdated,
+      'priceUnit': priceUnit,
+      'isFavorite': isFavorite,
+      'history': history.map((h) => {
+        'date': h.date,
+        'minPrice': h.minPrice,
+        'avgPrice': h.avgPrice,
+        'maxPrice': h.maxPrice,
+      }).toList(),
+    };
+  }
+
+  factory CropRate.fromMap(Map<String, dynamic> map, {String? docId}) {
+    final minP = (map['minPrice'] as num?)?.toInt() ?? 500;
+    final avgP = (map['avgPrice'] as num?)?.toInt() ?? 600;
+    final maxP = (map['maxPrice'] as num?)?.toInt() ?? 700;
+    final arrival = (map['arrivalBags'] as num?)?.toInt() ?? 500;
+    final quantity = (map['totalQuantityKg'] as num?)?.toInt() ?? (arrival * 20);
+
+    return CropRate(
+      id: docId ?? map['id']?.toString() ?? '',
+      yardId: map['yardId']?.toString() ?? 'rajkot',
+      name: map['name']?.toString() ?? '',
+      gujaratiName: map['gujaratiName']?.toString() ?? '',
+      imageAsset: map['imageAsset']?.toString() ?? 'assets/images/crop_wheat.png',
+      arrivalBags: arrival,
+      totalQuantityKg: quantity,
+      minPrice: minP,
+      avgPrice: avgP,
+      maxPrice: maxP,
+      changeAmount: (map['changeAmount'] as num?)?.toInt() ?? 0,
+      changePercentage: (map['changePercentage'] as num?)?.toDouble() ?? 0.0,
+      isRise: map['isRise'] as bool? ?? true,
+      lastUpdated: map['lastUpdated']?.toString() ?? '',
+      priceUnit: map['priceUnit']?.toString() ?? '20 Kg',
+      isFavorite: map['isFavorite'] as bool? ?? false,
+      history: () {
+        final list = (map['history'] as List<dynamic>?)?.map((h) {
+          return PriceHistoryRecord(
+            date: h['date']?.toString() ?? '',
+            minPrice: (h['minPrice'] as num?)?.toInt() ?? minP,
+            avgPrice: (h['avgPrice'] as num?)?.toInt() ?? avgP,
+            maxPrice: (h['maxPrice'] as num?)?.toInt() ?? maxP,
+          );
+        }).toList();
+        if (list != null && list.isNotEmpty) return list;
+        return CropRate.generateDefaultHistory(minP, avgP, maxP);
+      }(),
+    );
+  }
 }

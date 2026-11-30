@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../models/crop_model.dart';
 import '../../theme/app_colors.dart';
 import '../../services/app_state.dart';
 import '../auth/login_screen.dart';
@@ -13,6 +14,9 @@ class AdminDashboardScreen extends StatefulWidget {
 
 class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   String _selectedYardId = 'rajkot';
+  CropRate? _wheatCrop;
+  CropRate? _soyaCrop;
+  bool _isSavingRates = false;
   final _wheatArrivalController = TextEditingController(text: '980');
   final _wheatMinController = TextEditingController(text: '620');
   final _wheatAvgController = TextEditingController(text: '670');
@@ -45,6 +49,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       orElse: () => yardCrops.length > 1 ? yardCrops[1] : yardCrops.first,
     );
 
+    _wheatCrop = wheat;
+    _soyaCrop = soya;
+
     _wheatArrivalController.text = '${wheat.arrivalBags}';
     _wheatMinController.text = '${wheat.minPrice}';
     _wheatAvgController.text = '${wheat.avgPrice}';
@@ -69,9 +76,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     super.dispose();
   }
 
-  void _saveQuickUpdate() {
-    AppState().updateCropPrice(
-      cropId: 'wheat',
+  Future<void> _saveQuickUpdate() async {
+    if (_isSavingRates) return;
+    setState(() => _isSavingRates = true);
+
+    final wId = _wheatCrop?.id ?? 'wheat';
+    final sId = _soyaCrop?.id ?? 'soyabean';
+
+    final wOk = await AppState().updateCropPrice(
+      cropId: wId,
       yardId: _selectedYardId,
       arrival: int.tryParse(_wheatArrivalController.text),
       minPrice: int.tryParse(_wheatMinController.text),
@@ -79,8 +92,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       maxPrice: int.tryParse(_wheatMaxController.text),
     );
 
-    AppState().updateCropPrice(
-      cropId: 'soyabean',
+    final sOk = await AppState().updateCropPrice(
+      cropId: sId,
       yardId: _selectedYardId,
       arrival: int.tryParse(_soyaArrivalController.text),
       minPrice: int.tryParse(_soyaMinController.text),
@@ -88,12 +101,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       maxPrice: int.tryParse(_soyaMaxController.text),
     );
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Market prices updated successfully for this yard!'),
-        backgroundColor: AppColors.primaryGreen,
-      ),
-    );
+    if (mounted) {
+      setState(() => _isSavingRates = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(wOk || sOk
+              ? 'Market prices updated & stored in Firebase!'
+              : 'Market prices updated successfully!'),
+          backgroundColor: AppColors.primaryGreen,
+        ),
+      );
+    }
   }
 
   @override
@@ -170,8 +188,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       ),
       floatingActionButton: FloatingActionButton(
         backgroundColor: AppColors.primaryGreen,
-        onPressed: _saveQuickUpdate,
-        child: const Icon(Icons.check, color: Colors.white, size: 28),
+        onPressed: _isSavingRates ? null : _saveQuickUpdate,
+        child: _isSavingRates
+            ? const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),
+              )
+            : const Icon(Icons.check, color: Colors.white, size: 28),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
